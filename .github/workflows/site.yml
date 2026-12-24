@@ -19,6 +19,7 @@ jobs:
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
           VITE_API_URL: https://mrgccmkrvjoyoqvkgrwz.supabase.co/functions/v1/prumo/api
+          VITE_API_REGION: sa-east-1
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist }
       - id: pages

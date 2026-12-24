@@ -16,6 +16,7 @@ export const session = {
 }
 async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = {}, form = body instanceof FormData, token = session.token
+  if (import.meta.env.VITE_API_REGION) headers['x-region'] = import.meta.env.VITE_API_REGION // roda ao lado do banco, não perto de quem chama
   if (token) headers.Authorization = `Bearer ${token}`
   if (body !== undefined && !form) headers['Content-Type'] = 'application/json'
   let r: Response

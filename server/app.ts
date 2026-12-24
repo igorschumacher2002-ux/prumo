@@ -25,7 +25,7 @@ export function createApp(db: DB, { origins = [], ip = () => 'local' }: Options 
   })
   app.use(secureHeaders({ crossOriginResourcePolicy: 'cross-origin', contentSecurityPolicy: { defaultSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'blob:'], fontSrc: ["'self'", 'data:'], objectSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"] }, xFrameOptions: 'DENY' }))
   // A sessão vai no cabeçalho Authorization, nunca em cookie: outro site não consegue agir em nome da pessoa.
-  app.use('/api/*', cors({ origin: origins, allowMethods: ['GET', 'POST', 'PUT', 'DELETE'], allowHeaders: ['Authorization', 'Content-Type'], maxAge: 86400 }))
+  app.use('/api/*', cors({ origin: origins, allowMethods: ['GET', 'POST', 'PUT', 'DELETE'], allowHeaders: ['Authorization', 'Content-Type', 'x-region'], maxAge: 86400 }))
   app.use('/api/*', async (c, next) => { await next(); if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store') })
   const tooBig = () => { throw new HttpError(413, 'Arquivo muito grande') }
   const small = bodyLimit({ maxSize: 11 * 1048576, onError: tooBig }), big = bodyLimit({ maxSize: MAX_BACKUP + 1048576, onError: tooBig })
