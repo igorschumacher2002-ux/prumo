@@ -5,6 +5,7 @@ import { formatDate, monthShort } from '../../../shared/dates'
 import { PAYMENT_METHODS } from '../../../shared/defaults'
 import { invoiceDates, invoiceRef } from '../../../shared/invoice'
 import { api, type Any, useAct, useGet, useList, useMe, useMoney, useToast } from '../lib/api'
+import { openAttachment } from '../lib/files'
 import { CategoryPicker, Check, Field, Modal, MoneyInput, Seg } from './ui'
 
 export type TxDraft = { type: 'income' | 'expense' } & Any
@@ -88,7 +89,7 @@ function Inner({ old, draft, onClose }: { old?: Any; draft?: TxDraft; onClose: (
           <Field label="Descrição" full><input value={f.description} onChange={(e) => set({ description: e.target.value })} /></Field>
           <Field label="Observações" full><textarea value={f.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
           <div className="full stack tight"><span className="muted small">Comprovantes e notas fiscais</span>
-            {old?.files?.map((a: Any) => <div className="row" key={a.id}><Paperclip size={16} /><a className="link grow" href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer">{a.filename}</a><button type="button" className="ico sm" aria-label={`Excluir ${a.filename}`} onClick={() => act('DELETE', `/attachments/${a.id}`, undefined, 'Anexo excluído')}><Trash2 size={16} /></button></div>)}
+            {old?.files?.map((a: Any) => <div className="row" key={a.id}><Paperclip size={16} /><button type="button" className="link grow" style={{ textAlign: 'left' }} onClick={() => openAttachment(a.id).catch((e) => toast(e.message, true))}>{a.filename}</button><button type="button" className="ico sm" aria-label={`Excluir ${a.filename}`} onClick={() => act('DELETE', `/attachments/${a.id}`, undefined, 'Anexo excluído')}><Trash2 size={16} /></button></div>)}
             {files.map((x, i) => <div className="row" key={i}><Paperclip size={16} /><span className="grow">{x.name}</span><button type="button" className="ico sm" aria-label={`Remover ${x.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}><Trash2 size={16} /></button></div>)}
             <label className="btn sm" style={{ justifySelf: 'start' }}><Paperclip size={16} />Anexar arquivo<input type="file" className="sr" multiple accept="image/png,image/jpeg,image/webp,application/pdf" onChange={(e) => { setFiles([...files, ...(e.target.files ?? [])]); e.target.value = '' }} /></label><span className="faint small">PDF, JPG, PNG ou WEBP, até 5 MB cada.</span></div>
           {old && <div className="full"><Check checked={f.cancelled} onChange={(v) => set({ cancelled: v })} hint="Continua no histórico, mas sai de todos os cálculos.">Cancelado</Check></div>}

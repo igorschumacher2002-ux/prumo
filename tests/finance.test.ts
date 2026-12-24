@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import ExcelJS from 'exceljs'
+import { buildXlsx, readRows } from '../shared/xlsx.ts'
 import { setToday } from '../server/lib.ts'
 import { setup } from './helpers.ts'
 
@@ -191,7 +193,8 @@ test('relatórios e filtros', async () => {
   eq((await c.call('GET', `/reports?${q}&card=${k.id}`)).expense, 20000)
   eq((await c.call('GET', `/reports?${q}&category=${c.cat('Alimentação')}`)).expense, 30000)
   eq((await c.list('status=cancelado')).length, 1); eq((await c.list('q=roupas')).length, 1); eq((await c.list('q=90,00')).length, 1)
-  const x = await c.raw('GET', `/export.xlsx?${q}`); eq(x.status, 200); eq(Buffer.from(await x.arrayBuffer()).subarray(0, 2).toString(), 'PK')
+  const file = await buildXlsx(ExcelJS, r, (await c.call('GET', '/dashboard')).net_worth, 'BRL'), sheet = await readRows(ExcelJS, 'x.xlsx', file)
+  eq(sheet[0][0], 'Indicador'); eq(sheet[1][0], 'Receitas do período')
   const ins = await c.call('GET', '/insights'); assert.ok(ins.health.score > 0); assert.ok(ins.items.some((i: any) => i.key === 'top'))
 })
 
@@ -224,10 +227,12 @@ test('isolamento entre usuários, sessão e origem', async () => {
   await b.tx({ status: 'pago', account_id: acc.id }, 404)
   await b.tx({ category_id: a.cat('Supermercado') }, 404)
   eq((await s.app.request('/api/accounts')).status, 401)
-  eq((await s.app.request('/api/accounts', { method: 'POST', headers: { cookie: a.cookie, origin: 'https://mal.com', host: 'app.com' }, body: '{}' })).status, 403)
+  // Outro site não recebe permissão do navegador, e sem o código da sessão a API recusa.
+  const evil = await s.app.request('/api/accounts', { headers: { origin: 'https://mal.com' } }); eq(evil.status, 401); eq(evil.headers.get('access-control-allow-origin'), null)
+  eq((await s.app.request('/api/accounts', { headers: { authorization: `Bearer ${a.token}x` } })).status, 401)
   eq((await s.app.request('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: 'a@a.com', password: 'errada' }) })).status, 401)
-  const u = s.db.get('SELECT password_hash FROM users')!; assert.match(u.password_hash, /^scrypt\$/)
-  await a.call('POST', '/auth/me/delete', { current: 'senha-segura' }); eq(s.db.get('SELECT count(*) n FROM transactions')!.n, 0)
+  const u = (await s.db.get('SELECT password_hash FROM users'))!; assert.match(u.password_hash, /^scrypt\$/)
+  await a.call('POST', '/auth/me/delete', { current: 'senha-segura' }); eq((await s.db.get('SELECT count(*) n FROM transactions'))!.n, 0)
 })
 
 test('backup restaura em outra conta sem perder nem misturar dados', async () => {
@@ -248,11 +253,35 @@ test('backup restaura em outra conta sem perder nem misturar dados', async () =>
 })
 
 test('importação: leitura, categorias, duplicados', async () => {
-  const c = await (await setup()).client('a@a.com'), a = await c.account(), f = new FormData()
-  f.set('file', new File([Buffer.from('Data;Descrição;Valor\n01/12/2026;Uber viagem;-20,00\n', 'latin1')], 'e.csv'))
-  const { rows } = await c.call('POST', '/import/read', f); eq(rows[0][1], 'Descrição')
+  const c = await (await setup()).client('a@a.com'), a = await c.account()
+  const rows = await readRows(ExcelJS, 'e.csv', Buffer.from('Data;Descrição;Valor\n01/12/2026;Uber viagem;-20,00\n', 'latin1')); eq(rows[0][1], 'Descrição')
   const row = { date: '2026-12-01', name: 'Uber viagem', amount_cents: 2000, type: 'expense' }
   const [p] = await c.call('POST', '/import/preview', { account_id: a.id, rows: [row] }); eq(p.duplicate, false); eq(p.category_id, c.cat('Aplicativos de transporte'))
   await c.call('POST', '/import', { account_id: a.id, rows: [{ ...row, category_id: p.category_id }] }); eq(await c.balance(a.id), 98000)
   eq((await c.call('POST', '/import/preview', { account_id: a.id, rows: [row] }))[0].duplicate, true)
+})
+
+test('acessos ao mesmo tempo: sem pagamento em dobro, recorrência repetida ou conta duplicada', async () => {
+  const s = await setup(), c = await s.client('a@a.com'), a = await c.account(), k = await c.card()
+  await c.tx({ card_id: k.id, status: 'fatura', payment_method: 'credito', amount_cents: 10000 })
+  const v = (await c.call('GET', '/cards'))[0].invoices.find((x: any) => x.total === 10000)
+  const pay = () => c.raw('POST', `/invoices/${v.id}/pay`, { account_id: a.id, amount_cents: 10000, date: '2026-12-10' })
+  const codes = (await Promise.all([pay(), pay(), pay()])).map((r) => r.status).sort(); assert.deepEqual(codes, [201, 400, 400]); eq(await c.balance(a.id), 90000)
+  await c.tx({ name: 'Aluguel', recurrence: 'mensal' }); const before = (await c.list()).length
+  setToday('2027-02-10'); await Promise.all([c.list(), c.list(), c.list()]); eq((await c.list()).length, before + 2)
+  const reg = () => s.app.request('/api/auth/register', { method: 'POST', body: JSON.stringify({ name: 'X', email: 'x@x.com', password: 'senha-segura' }) })
+  assert.deepEqual((await Promise.all([reg(), reg()])).map((r) => r.status).sort(), [201, 409])
+})
+
+test('muitas senhas erradas bloqueiam o e-mail', async () => {
+  const s = await setup(); await s.client('a@a.com')
+  const login = (password: string) => s.app.request('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: 'a@a.com', password }) })
+  for (let i = 0; i < 10; i++) eq((await login('errada')).status, 401)
+  eq((await login('senha-segura')).status, 429)
+})
+
+test('importação de 5.000 linhas', async () => {
+  const c = await (await setup()).client('a@a.com'), a = await c.account('Banco', 0)
+  const rows = Array.from({ length: 5000 }, (_, i) => ({ date: `2026-0${1 + (i % 9)}-15`, name: `Item ${i}`, amount_cents: 100, type: 'expense', category_id: c.cat('Padaria') }))
+  await c.call('POST', '/import', { account_id: a.id, rows }); eq(await c.balance(a.id), -500000)
 })

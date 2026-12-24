@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
-import { api, setUser } from '../lib/api'
+import { api, asset, setUser } from '../lib/api'
 import { Field } from '../components/ui'
 
 export function Auth() {
@@ -11,7 +11,7 @@ export function Auth() {
     try { const me = await api('POST', `/auth/${mode}`, f); setUser(me); if (reg) nav('/') } catch (x) { setErr((x as Error).message) } finally { setBusy(false) }
   }
   return <div className="auth">
-    <div className="auth-side"><img src="/icon.svg" width={56} alt="" /><h1>Seu dinheiro no prumo.</h1><p>Contas, cartões, parcelas, dívidas e metas em um só lugar. O saldo mostra o que você tem e também o que já está comprometido.</p></div>
+    <div className="auth-side"><img src={asset('icon.svg')} width={56} alt="" /><h1>Seu dinheiro no prumo.</h1><p>Contas, cartões, parcelas, dívidas e metas em um só lugar. O saldo mostra o que você tem e também o que já está comprometido.</p></div>
     <form className="auth-form" onSubmit={go}>
       <div><h1>{reg ? 'Criar conta' : 'Entrar'}</h1><p className="muted" style={{ marginTop: 6 }}>{reg ? 'Leva menos de um minuto.' : 'Acesse seu controle financeiro.'}</p></div>
       {reg && <Field label="Nome"><input required autoComplete="name" value={f.name} onChange={set('name')} /></Field>}

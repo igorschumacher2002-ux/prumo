@@ -7,13 +7,14 @@ RUN npm run build
 
 FROM node:22-slim
 WORKDIR /app
-ENV NODE_ENV=production DATABASE_PATH=/data/prumo.db PORT=3000
+ENV NODE_ENV=production DATABASE_PATH=/data/banco PORT=3000
 COPY package*.json ./
 RUN npm ci --omit=dev && mkdir /data && chown node:node /data
 COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY shared ./shared
 COPY scripts ./scripts
+COPY supabase ./supabase
 USER node
 VOLUME /data
 EXPOSE 3000

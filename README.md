@@ -18,25 +18,39 @@ npm run build
 npm start
 ```
 
-Deixe o terminal aberto: se ele fechar, o navegador mostra "conexão recusada". Abra http://localhost:3000 e crie sua conta. Os dados ficam em `data/prumo.db`.
+Deixe o terminal aberto: se ele fechar, o navegador mostra "conexão recusada". Abra http://localhost:3000 e crie sua conta. Os dados ficam na pasta `data/banco`, só neste computador; não se misturam com os da versão na internet.
 
 Com Docker: `docker compose up -d --build`.
 
 Para desenvolver, `npm run dev` recarrega a interface em http://localhost:5173.
 
-## Usar pelo celular
+## Na internet
 
-O app precisa estar em um servidor com HTTPS e **disco persistente** (o banco é um arquivo). Servem um VPS com Docker ou serviços que aceitam Dockerfile com volume montado em `/data`. Depois, no navegador do celular, use "Adicionar à tela de início".
+- **Telas:** GitHub Pages, publicadas pelo fluxo `.github/workflows/site.yml` a cada envio para `main`, depois dos testes.
+- **Servidor:** função `prumo` no Supabase (`supabase/functions/prumo`), que roda o mesmo código da pasta `server`.
+- **Banco:** Postgres do Supabase, no esquema `prumo` (`supabase/migrations`). O esquema não é exposto pela API pública e tem RLS sem políticas: só a função acessa.
+
+O código é público, os dados não. Não há senhas nem chaves neste repositório; a função recebe a conexão com o banco do próprio Supabase.
+
+Para fechar novos cadastros depois de criar sua conta, rode no editor SQL do Supabase:
+
+```sql
+insert into prumo.config values ('allow_signup', '0') on conflict (key) do update set value = excluded.value;
+```
+
+Na função publicada, `supabase/functions/prumo/index.ts` lista os sites autorizados a chamar a API.
+
+## Variáveis do servidor local
 
 | Variável | Para quê | Padrão |
 |---|---|---|
 | `PORT` | Porta | `3000` |
 | `HOST` | Endereço em que o servidor escuta | todos |
-| `DATABASE_PATH` | Arquivo do banco | `data/prumo.db` |
+| `DATABASE_URL` | Usa um servidor Postgres já migrado, em vez do banco embutido | nenhum |
+| `DATABASE_PATH` | Pasta do banco embutido | `data/banco` |
 | `APP_TZ` | Fuso que define "hoje" | `America/Sao_Paulo` |
 | `ALLOW_SIGNUP` | `0` bloqueia novos cadastros | aberto |
 | `TRUST_PROXY` | `1` se houver proxy próprio na frente | desligado |
-| `COOKIE_SECURE` | `1` força cookie só em HTTPS (automático quando o proxy envia `X-Forwarded-Proto`) | automático |
 
 Esqueceu a senha? Não há envio de e-mail; quem administra o servidor redefine:
 
@@ -59,8 +73,9 @@ npm run reset-password -- voce@exemplo.com "nova senha"
 
 ```
 shared/   regras puras usadas nos dois lados: datas, dinheiro, faturas, texto livre
-server/   API (Hono + SQLite): entries.ts grava, ledger.ts calcula, insights.ts analisa
+server/   API (Hono + Postgres): entries.ts grava, ledger.ts calcula, insights.ts analisa
 web/      interface (React)
+supabase/ banco (migrações) e função publicada
 tests/    testes automáticos
 ```
 
@@ -68,4 +83,4 @@ tests/    testes automáticos
 
 ## Segurança
 
-Senhas com scrypt, sessão em cookie `HttpOnly`, limite de tentativas de login, proteção contra CSRF, CSP e checagem de dono em todo registro. O banco e o backup **não são criptografados**: proteja o disco e guarde os backups com cuidado.
+Senhas com scrypt, sessão de 30 dias por código aleatório (o banco guarda só o resumo dele), limite de tentativas de login, API restrita aos sites autorizados, CSP e checagem de dono em todo registro. O backup baixado **não é criptografado**: guarde-o com cuidado.

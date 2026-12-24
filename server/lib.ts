@@ -34,14 +34,14 @@ export async function body<T extends z.ZodType>(c: Ctx, schema: T): Promise<z.in
 }
 
 /** Garante que o registro existe E pertence ao usuário. Toda chave estrangeira vinda do cliente passa por aqui. */
-export function own(db: DB, table: string, uid: string, id: string | null | undefined, label = 'Registro'): Row {
-  const row = id ? db.get(`SELECT * FROM ${table} WHERE id=? AND user_id=?`, id, uid) : undefined
+export async function own(db: DB, table: string, uid: string, id: string | null | undefined, label = 'Registro'): Promise<Row> {
+  const row = id ? await db.get(`SELECT * FROM ${table} WHERE id=? AND user_id=?`, id, uid) : undefined
   if (!row) throw new HttpError(404, `${label} não encontrado(a)`)
   return row
 }
 
-export function audit(db: DB, uid: string, entity: string, action: 'criou' | 'editou' | 'excluiu' | 'pagou' | 'estornou' | 'restaurou' | 'importou', label: string, before: Row | null, after: Row | null) {
-  db.insert('audit_log', {
+export async function audit(db: DB, uid: string, entity: string, action: 'criou' | 'editou' | 'excluiu' | 'pagou' | 'estornou' | 'restaurou' | 'importou', label: string, before: Row | null, after: Row | null) {
+  await db.insert('audit_log', {
     id: newId(), user_id: uid, entity, entity_id: (after ?? before)?.id ?? '', action, label,
     before: before && JSON.stringify(before), after: after && JSON.stringify(after), created_at: nowIso(),
   })
@@ -59,5 +59,5 @@ export const zSettings = z.object({
   filters: z.array(z.object({ name: z.string().trim().min(1).max(60), path: z.string().max(40), query: z.string().max(600) })).max(30).default([]),
 })
 export type Settings = z.infer<typeof zSettings>
-export const getSettings = (db: DB, uid: string): Settings =>
-  zSettings.parse(JSON.parse(db.get('SELECT settings FROM users WHERE id=?', uid)?.settings || '{}'))
+export const getSettings = async (db: DB, uid: string): Promise<Settings> =>
+  zSettings.parse(JSON.parse((await db.get('SELECT settings FROM users WHERE id=?', uid))?.settings || '{}'))

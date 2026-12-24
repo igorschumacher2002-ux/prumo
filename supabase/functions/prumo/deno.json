@@ -1,0 +1,8 @@
+{
+  "imports": {
+    "hono": "npm:hono@5.0.5",
+    "hono/": "npm:/hono@5.0.5/",
+    "zod": "npm:zod@4.6.7",
+    "postgres": "npm:postgres@4.3.0"
+  }
+}

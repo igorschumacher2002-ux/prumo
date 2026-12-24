@@ -106,6 +106,5 @@ export function notifications(L: Ledger) {
     out.push({ key: `${u.kind}:${u.id}:${u.date}:${u.late ? 'late' : 'due'}`, tone: u.late ? 'critico' : 'atencao', title: u.name, text: `${m(u.amount)} · ${u.late ? `venceu em ${formatDate(u.date)}` : d === 0 ? 'vence hoje' : d === 1 ? 'vence amanhã' : `vence em ${d} dias`}`, link: u.kind === 'fatura' ? `/cartoes?card=${(u as Row).card_id}&fatura=${u.id}` : `/despesas?abrir=${u.id}`, date: u.date })
   }
   if (st.alertBudgets) for (const b of L.budgetView(L.month).rows) if (b.level) out.push({ key: `bud:${L.month}:${b.category_id}:${b.level}`, tone: b.level === 100 ? 'critico' : 'atencao', title: b.level === 100 ? `${b.name}: limite ultrapassado` : `${b.name}: ${b.level}% do limite atingido`, text: `${m(b.spent)} de ${m(b.limit_cents)}`, link: '/planejamento' })
-  const gone = new Set(L.db.all('SELECT key FROM dismissals WHERE user_id=?', L.uid).map((r) => r.key))
-  return out.filter((n) => !gone.has(n.key))
+  return out.filter((n) => !L.dismissed.has(n.key))
 }

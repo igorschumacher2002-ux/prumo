@@ -1,166 +1,109 @@
-import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
-import { randomUUID } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
 
-/** Cada item é uma migração; nunca edite uma já publicada, acrescente outra ao final. */
-const MIGRATIONS = [/* sql */ `
-CREATE TABLE users (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  password_hash TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
-);
-CREATE TABLE sessions (
-  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL
-);
-CREATE TABLE accounts (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL, institution TEXT NOT NULL DEFAULT '', type TEXT NOT NULL, initial_cents INTEGER NOT NULL DEFAULT 0,
-  color TEXT NOT NULL DEFAULT '#338ced', in_total INTEGER NOT NULL DEFAULT 1, archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
-);
-CREATE TABLE cards (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL, bank TEXT NOT NULL DEFAULT '', brand TEXT NOT NULL DEFAULT '', limit_cents INTEGER NOT NULL,
-  closing_day INTEGER NOT NULL CHECK (closing_day BETWEEN 1 AND 31), due_day INTEGER NOT NULL CHECK (due_day BETWEEN 1 AND 31),
-  color TEXT NOT NULL DEFAULT '#9887ef', archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
-);
-CREATE TABLE categories (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('income','expense')), parent_id TEXT REFERENCES categories(id),
-  name TEXT NOT NULL, icon TEXT NOT NULL DEFAULT 'more', color TEXT NOT NULL DEFAULT '#7d8590',
-  nature TEXT NOT NULL DEFAULT 'consumo' CHECK (nature IN ('consumo','investimento','divida')), sort INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE recurrences (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  type TEXT NOT NULL, name TEXT NOT NULL, frequency TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT,
-  next_index INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, template TEXT NOT NULL, created_at TEXT NOT NULL
-);
-CREATE TABLE invoices (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, ref TEXT NOT NULL,
-  closing_date TEXT NOT NULL, due_date TEXT NOT NULL, UNIQUE (card_id, ref)
-);
-CREATE TABLE debts (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  type TEXT NOT NULL, name TEXT NOT NULL, institution TEXT NOT NULL DEFAULT '', original_cents INTEGER NOT NULL,
-  interest_rate REAL, installments_total INTEGER NOT NULL, installments_paid_before INTEGER NOT NULL DEFAULT 0,
-  installment_cents INTEGER NOT NULL, start_date TEXT NOT NULL, next_due TEXT NOT NULL,
-  account_id TEXT REFERENCES accounts(id), notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
-);
-CREATE TABLE transactions (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  type TEXT NOT NULL CHECK (type IN ('income','expense')), name TEXT NOT NULL,
-  amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0), gross_cents INTEGER,
-  category_id TEXT NOT NULL REFERENCES categories(id), date TEXT NOT NULL, paid_date TEXT,
-  status TEXT NOT NULL CHECK (status IN ('prevista','recebida','pendente','pago','fatura','cancelado')),
-  account_id TEXT REFERENCES accounts(id), dest_account_id TEXT REFERENCES accounts(id),
-  card_id TEXT REFERENCES cards(id), invoice_id TEXT REFERENCES invoices(id), purchase_date TEXT,
-  payment_method TEXT, description TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
-  recurrence_id TEXT REFERENCES recurrences(id) ON DELETE SET NULL, recurrence_index INTEGER,
-  installment_group TEXT, installment_no INTEGER, installment_total INTEGER,
-  debt_id TEXT REFERENCES debts(id) ON DELETE SET NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-  CHECK ((card_id IS NULL) = (invoice_id IS NULL)),
-  CHECK (status NOT IN ('pago','recebida') OR (paid_date IS NOT NULL AND account_id IS NOT NULL))
-);
-CREATE INDEX tx_user_date ON transactions(user_id, date);
-CREATE INDEX tx_invoice ON transactions(invoice_id);
-CREATE UNIQUE INDEX tx_occurrence ON transactions(recurrence_id, recurrence_index) WHERE recurrence_id IS NOT NULL;
-CREATE TABLE invoice_payments (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE, account_id TEXT NOT NULL REFERENCES accounts(id),
-  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), date TEXT NOT NULL, created_at TEXT NOT NULL
-);
-CREATE TABLE transfers (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  from_account_id TEXT NOT NULL REFERENCES accounts(id), to_account_id TEXT NOT NULL REFERENCES accounts(id),
-  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0), date TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
-  CHECK (from_account_id <> to_account_id)
-);
-CREATE TABLE adjustments (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  account_id TEXT NOT NULL REFERENCES accounts(id), amount_cents INTEGER NOT NULL, date TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '', debt_id TEXT REFERENCES debts(id) ON DELETE CASCADE, created_at TEXT NOT NULL
-);
-CREATE TABLE goals (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL, icon TEXT NOT NULL DEFAULT 'target', target_cents INTEGER NOT NULL, initial_cents INTEGER NOT NULL DEFAULT 0,
-  deadline TEXT, monthly_cents INTEGER NOT NULL DEFAULT 0, account_id TEXT REFERENCES accounts(id), created_at TEXT NOT NULL
-);
-CREATE TABLE goal_contributions (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE, transfer_id TEXT REFERENCES transfers(id) ON DELETE CASCADE,
-  amount_cents INTEGER NOT NULL, date TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
-);
-CREATE TABLE budgets (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  month TEXT NOT NULL, category_id TEXT NOT NULL REFERENCES categories(id) ON DELETE CASCADE, limit_cents INTEGER NOT NULL,
-  UNIQUE (user_id, month, category_id)
-);
-CREATE TABLE attachments (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
-  filename TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL
-);
-CREATE TABLE audit_log (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  entity TEXT NOT NULL, entity_id TEXT NOT NULL, action TEXT NOT NULL, label TEXT NOT NULL,
-  before TEXT, after TEXT, created_at TEXT NOT NULL
-);
-CREATE INDEX audit_user ON audit_log(user_id, created_at);
-CREATE TABLE dismissals (
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, key TEXT NOT NULL, PRIMARY KEY (user_id, key)
-);
-`]
+export type Row = Record<string, any>
+export interface Result { rows: Row[]; count: number }
+export type Query = (sql: string, params: unknown[]) => Promise<Result>
+/** O que muda entre o Postgres do Supabase e o Postgres embutido usado localmente e nos testes. */
+export interface Driver { query: Query; begin<T>(fn: (q: Query) => Promise<T>): Promise<T>; close(): Promise<void> }
 
 /** Tabelas com dados do usuário, na ordem em que podem ser reinseridas. */
 export const USER_TABLES = ['accounts', 'cards', 'categories', 'recurrences', 'invoices', 'debts', 'transactions', 'invoice_payments',
   'transfers', 'adjustments', 'goals', 'goal_contributions', 'budgets', 'attachments', 'audit_log'] as const
 
-export type Row = Record<string, any>
-export const newId = () => randomUUID()
+export const newId = () => crypto.randomUUID()
 export const nowIso = () => new Date().toISOString()
 
-export class DB {
-  raw: DatabaseSync
-  private stmts = new Map<string, StatementSync>()
-  private depth = 0
+/** Consultas a estas tabelas se repetem a cada linha de um lote; ficam em memória até alguém gravar nelas. */
+const CACHEABLE = /^SELECT [^()]* FROM (categories|accounts|cards|invoices) WHERE/
+interface Scope { uid?: string; q?: Query; bulk?: { cache: Map<string, Row[]>; pending: { table: string; rows: Row[] }[] } }
 
-  constructor(path: string) {
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
-    this.raw = new DatabaseSync(path)
-    this.raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;')
-    const { user_version } = this.get<Row>('PRAGMA user_version')!
-    for (let v = user_version; v < MIGRATIONS.length; v++) this.tx(() => this.raw.exec(`${MIGRATIONS[v]}; PRAGMA user_version = ${v + 1}`))
+export class DB {
+  driver: Driver
+  private scope = new AsyncLocalStorage<Scope>()
+  constructor(driver: Driver) { this.driver = driver }
+
+  /** Tudo que rodar dentro pertence a este usuário: as gravações dele acontecem uma por vez. */
+  as<T>(uid: string, fn: () => Promise<T>) { return this.scope.run({ uid }, fn) }
+
+  private async exec(sql: string, p: unknown[]) {
+    let n = 0
+    return (this.scope.getStore()?.q ?? this.driver.query)(sql.replace(/\?/g, () => `$${++n}`), p.map((x) => x ?? null))
   }
-  private prep(sql: string) {
-    let s = this.stmts.get(sql)
-    if (!s) this.stmts.set(sql, (s = this.raw.prepare(sql)))
-    return s
+  async all<T = Row>(sql: string, ...p: unknown[]): Promise<T[]> {
+    const b = this.scope.getStore()?.bulk
+    if (b && CACHEABLE.test(sql)) {
+      const k = JSON.stringify([sql, p]), hit = b.cache.get(k)
+      if (hit) return hit as T[]
+      await this.flush()
+      const { rows } = await this.exec(sql, p)
+      b.cache.set(k, rows)
+      return rows as T[]
+    }
+    if (b) await this.flush()
+    return (await this.exec(sql, p)).rows as T[]
   }
-  all<T = Row>(sql: string, ...p: SQLInputValue[]) { return this.prep(sql).all(...p) as T[] }
-  get<T = Row>(sql: string, ...p: SQLInputValue[]) { return this.prep(sql).get(...p) as T | undefined }
-  run(sql: string, ...p: SQLInputValue[]) { return this.prep(sql).run(...p) }
+  async get<T = Row>(sql: string, ...p: unknown[]): Promise<T | undefined> { return (await this.all<T>(sql, ...p))[0] }
+  async run(sql: string, ...p: unknown[]) {
+    const b = this.scope.getStore()?.bulk
+    if (b) { await this.flush(); b.cache.clear() }
+    return (await this.exec(sql, p)).count
+  }
 
   /** Nomes de colunas vêm sempre do código (nunca do cliente). */
-  insert(table: string, row: Row) {
-    const k = Object.keys(row)
-    this.run(`INSERT INTO ${table} (${k.join(',')}) VALUES (${k.map(() => '?').join(',')})`, ...k.map((x) => row[x] ?? null))
+  async insert(table: string, row: Row): Promise<Row> {
+    const b = this.scope.getStore()?.bulk
+    if (b) {
+      if (table !== 'transactions' && table !== 'audit_log') b.cache.clear()
+      const last = b.pending.at(-1)
+      if (last?.table === table) last.rows.push(row); else b.pending.push({ table, rows: [row] })
+    } else await this.write(table, [row])
     return row
   }
-  update(table: string, userId: string, id: string, row: Row) {
-    const k = Object.keys(row)
-    if (k.length) this.run(`UPDATE ${table} SET ${k.map((x) => `${x}=?`).join(',')} WHERE id=? AND user_id=?`, ...k.map((x) => row[x] ?? null), id, userId)
+  async insertMany(table: string, rows: Row[]) { await this.flush(); await this.write(table, rows) }
+  private async write(table: string, rows: Row[]) {
+    // Linhas com colunas diferentes não cabem no mesmo comando.
+    const groups = new Map<string, Row[]>()
+    for (const r of rows) { const k = Object.keys(r).join(','); groups.get(k)?.push(r) ?? groups.set(k, [r]) }
+    for (const [cols, list] of groups) {
+      const k = cols.split(','), size = Math.max(1, Math.floor(20000 / k.length)), one = `(${k.map(() => '?').join(',')})`
+      for (let i = 0; i < list.length; i += size) {
+        const part = list.slice(i, i + size)
+        await this.exec(`INSERT INTO ${table} (${cols}) VALUES ${part.map(() => one).join(',')}`, part.flatMap((r) => k.map((x) => r[x])))
+      }
+    }
   }
-  tx<T>(fn: () => T): T {
-    if (this.depth) return fn()
-    this.raw.exec('BEGIN IMMEDIATE')
-    this.depth++
-    try {
-      const r = fn()
-      this.raw.exec('COMMIT')
-      return r
-    } catch (e) {
-      this.raw.exec('ROLLBACK')
-      throw e
-    } finally { this.depth-- }
+  private async flush() {
+    const b = this.scope.getStore()?.bulk
+    if (!b?.pending.length) return
+    const list = b.pending; b.pending = []
+    for (const x of list) await this.write(x.table, x.rows)
+  }
+  async update(table: string, userId: string, id: string, row: Row) {
+    const k = Object.keys(row)
+    if (k.length) await this.run(`UPDATE ${table} SET ${k.map((x) => `${x}=?`).join(',')} WHERE id=? AND user_id=?`, ...k.map((x) => row[x]), id, userId)
+  }
+
+  /** Tudo ou nada. Transações do mesmo usuário esperam umas pelas outras, então uma conferência nunca fica velha antes da gravação. */
+  async tx<T>(fn: () => Promise<T>): Promise<T> {
+    const s = this.scope.getStore()
+    if (s?.q) return fn()
+    return this.driver.begin((q) => this.scope.run({ ...s, q }, async () => {
+      if (s?.uid) await q('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [s.uid])
+      return fn()
+    }))
+  }
+  /** Transação que junta gravações repetidas em poucos comandos (parcelas, recorrências, importação). */
+  async bulk<T>(fn: () => Promise<T>): Promise<T> {
+    return this.tx(() => {
+      const s = this.scope.getStore()!
+      if (s.bulk) return fn()
+      return this.scope.run({ ...s, bulk: { cache: new Map(), pending: [] } }, async () => { const r = await fn(); await this.flush(); return r })
+    })
+  }
+  /** Várias leituras vendo exatamente o mesmo instante do banco. */
+  async snapshot<T>(fn: () => Promise<T>): Promise<T> {
+    const s = this.scope.getStore()
+    if (s?.q) return fn()
+    return this.driver.begin((q) => this.scope.run({ ...s, q }, async () => { await q('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY', []); return fn() }))
   }
 }

@@ -3,7 +3,8 @@ import { useSearchParams } from 'react-router'
 import { Download, Pencil, Plus, Trash2, Upload } from 'lucide-react'
 import { formatDate } from '../../../shared/dates'
 import { CURRENCIES } from '../../../shared/defaults'
-import { type Any, setUser, useAct, useGet, useList, useMe, useMoney, useToast } from '../lib/api'
+import { type Any, fetchBlob, saveFile, setUser, useAct, useGet, useList, useMe, useMoney, useToast } from '../lib/api'
+import { exportXlsx } from '../lib/files'
 import { PALETTE } from '../lib/util'
 import { ImportModal } from '../components/Import'
 import { CategoryPicker, Check, Chip, Confirm, Empty, Field, ICONS, Loading, Modal, Seg } from '../components/ui'
@@ -49,11 +50,12 @@ function Alerts() {
 }
 
 function Data() {
-  const { today } = useMe(), { act, busy } = useAct(), [imp, setImp] = useState(false), [file, setFile] = useState<File | null>(null)
+  const { today, settings } = useMe(), { act, busy } = useAct(), toast = useToast(), [imp, setImp] = useState(false), [file, setFile] = useState<File | null>(null), [wait, setWait] = useState('')
+  const run = async (k: string, f: () => Promise<void>) => { setWait(k); try { await f() } catch (e) { toast((e as Error).message, true) } finally { setWait('') } }
   return <div className="g2">
     <section className="card stack"><h2>Importar lançamentos</h2><p className="muted">Traga extratos e planilhas em CSV ou Excel. Você confere tudo antes de salvar.</p><button className="btn" style={{ justifySelf: 'start' }} onClick={() => setImp(true)}><Upload size={17} />Importar arquivo</button></section>
-    <section className="card stack"><h2>Exportar lançamentos</h2><p className="muted">Planilha com todos os lançamentos, categorias e patrimônio. Para um período específico, use Relatórios.</p><a className="btn" style={{ justifySelf: 'start' }} href={`/api/export.xlsx?from=2000-01-01&to=${Number(today.slice(0, 4)) + 1}-12-31&status=ativos`} download><Download size={17} />Exportar Excel</a></section>
-    <section className="card stack"><h2>Fazer backup</h2><p className="muted">Baixa um arquivo com tudo: contas, lançamentos, anexos e histórico. Guarde em local seguro, pois ele não é criptografado.</p><a className="btn" style={{ justifySelf: 'start' }} href="/api/backup" download><Download size={17} />Baixar backup</a></section>
+    <section className="card stack"><h2>Exportar lançamentos</h2><p className="muted">Planilha com todos os lançamentos, categorias e patrimônio. Para um período específico, use Relatórios.</p><button className="btn" disabled={!!wait} style={{ justifySelf: 'start' }} onClick={() => run('xlsx', () => exportXlsx(`from=2000-01-01&to=${Number(today.slice(0, 4)) + 1}-12-31&status=ativos`, settings.currency))}><Download size={17} />{wait === 'xlsx' ? 'Gerando…' : 'Exportar Excel'}</button></section>
+    <section className="card stack"><h2>Fazer backup</h2><p className="muted">Baixa um arquivo com tudo: contas, lançamentos, anexos e histórico. Guarde em local seguro, pois ele não é criptografado.</p><button className="btn" disabled={!!wait} style={{ justifySelf: 'start' }} onClick={() => run('backup', async () => saveFile(await fetchBlob('/backup'), `prumo-backup-${today}.json`))}><Download size={17} />{wait === 'backup' ? 'Gerando…' : 'Baixar backup'}</button></section>
     <section className="card stack"><h2>Restaurar backup</h2><p className="muted">Substitui todos os dados atuais pelos do arquivo.</p><label className="btn" style={{ justifySelf: 'start' }}><Upload size={17} />Escolher backup<input className="sr" type="file" accept=".json,application/json" onChange={(e) => { setFile(e.target.files?.[0] ?? null); e.target.value = '' }} /></label></section>
     {imp && <ImportModal onClose={() => setImp(false)} />}
     {file && <Confirm title="Substituir todos os dados?" text={`Os dados atuais serão trocados pelos de "${file.name}". Se quiser poder voltar atrás, baixe um backup antes.`} action="Restaurar backup" busy={busy} onClose={() => setFile(null)} onYes={async () => { const f = new FormData(); f.set('file', file); if (await act('POST', '/restore', f, 'Backup restaurado')) setFile(null) }} />}

@@ -6,5 +6,5 @@ import { client, ToastProvider } from './lib/api'
 import './styles.css'
 
 createRoot(document.getElementById('root')!).render(
-  <QueryClientProvider client={client}><BrowserRouter><ToastProvider><App /></ToastProvider></BrowserRouter></QueryClientProvider>,
+  <QueryClientProvider client={client}><BrowserRouter basename={import.meta.env.BASE_URL}><ToastProvider><App /></ToastProvider></BrowserRouter></QueryClientProvider>,
 )

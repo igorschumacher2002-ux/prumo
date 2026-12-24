@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { isValidDate, pad } from '../../../shared/dates'
 import { parseMoney } from '../../../shared/money'
 import { api, type Any, useAct, useList, useMoney, useToast } from '../lib/api'
+import { readSheet } from '../lib/files'
 import { fold, plural } from '../lib/util'
 import { CategoryPicker, Check, Field, Modal } from './ui'
 
@@ -13,9 +14,8 @@ export function ImportModal({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<string[][] | null>(null), [map, setMap] = useState<Any>({}), [target, setTarget] = useState(''), [flip, setFlip] = useState(false), [list, setList] = useState<Any[] | null>(null)
   const dest = target || (accounts[0] ? `a:${accounts[0].id}` : cards[0] ? `c:${cards[0].id}` : ''), card = dest.startsWith('c:'), to = { account_id: card ? null : dest.slice(2), card_id: card ? dest.slice(2) : null }
   async function read(file: File) {
-    const f = new FormData(); f.set('file', file)
     try {
-      const { rows } = await api('POST', '/import/read', f), at = Math.max(0, rows.slice(0, 15).findIndex((r: string[]) => r.some((x) => /^data|^date/.test(fold(x))))), h = rows[at] as string[]
+      const rows = await readSheet(file), at = Math.max(0, rows.slice(0, 15).findIndex((r: string[]) => r.some((x) => /^data|^date/.test(fold(x))))), h = rows[at] as string[]
       setRows(rows.slice(at)); setMap({ date: guess(h, /^data|^date/), name: guess(h, /descri|nome|title|historico|lancamento|estabelecimento|memo/), amount: guess(h, /valor|amount|quantia/), type: guess(h, /^tipo/), category: guess(h, /categoria|category/) })
     } catch (e) { toast((e as Error).message, true) }
   }

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import * as I from 'lucide-react'
 import { formatDate } from '../../shared/dates'
-import { type Any, api, ApiError, client, MeCtx, setUser, useAct, useGet, useMe, useMoney } from './lib/api'
+import { type Any, api, ApiError, asset, client, MeCtx, session, setUser, useAct, useGet, useMe, useMoney } from './lib/api'
 import { TxForm, type TxDraft } from './components/TxForm'
 import { Chip, Empty, Loading } from './components/ui'
 import { Auth } from './pages/Auth'
@@ -37,7 +37,7 @@ class Boundary extends Component<{ children: ReactNode }, { err: boolean }> {
 }
 
 export function App() {
-  const me = useQuery<Any | null>({ queryKey: ['/auth/me'], queryFn: () => api('GET', '/auth/me').catch((e) => { if ((e as ApiError).status === 401) return null; throw e }), refetchInterval: 10 * 60e3 })
+  const me = useQuery<Any | null>({ queryKey: ['/auth/me'], queryFn: async () => session.token ? api('GET', '/auth/me').catch((e) => { if ((e as ApiError).status === 401) return null; throw e }) : null, refetchInterval: 10 * 60e3 })
   const theme = me.data?.settings.theme ?? localStorage.getItem('theme') ?? 'escuro'
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('theme', theme); document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'claro' ? '#f3f4f5' : '#0f1114') }, [theme])
   if (me.data === undefined) return <div className="page">{me.error ? <Loading q={me} /> : null}</div>
@@ -53,7 +53,7 @@ function Shell() {
     <div className="shell">
       {side && <div className="scrim" onClick={() => setSide(false)} />}
       <nav className={`side ${side ? 'open' : ''}`} aria-label="Principal">
-        <Link to="/" className="brand"><img src="/icon.svg" alt="" />Prumo</Link>
+        <Link to="/" className="brand"><img src={asset('icon.svg')} alt="" />Prumo</Link>
         {NAV.map((n, i) => { if (!n) return <div key={i} className="nav-gap" />; const [to, l, C] = n; return <NavLink key={to} to={to} end={to === '/'} className="nav"><C size={19} aria-hidden />{l}</NavLink> })}
       </nav>
       <div className="main">
@@ -90,7 +90,7 @@ function Top() {
   useEffect(() => { // avisos do navegador: só com permissão e uma vez por aviso
     if (!s.alertBrowser || !notes.data || !('Notification' in window) || Notification.permission !== 'granted') return
     const seen: string[] = JSON.parse(localStorage.getItem('avisados') ?? '[]')
-    for (const n of notes.data.filter((n) => !seen.includes(n.key)).slice(0, 5)) { try { new Notification(n.title, { body: n.text, icon: '/icon-192.png', tag: n.key }) } catch { /* alguns celulares não permitem */ } seen.push(n.key) }
+    for (const n of notes.data.filter((n) => !seen.includes(n.key)).slice(0, 5)) { try { new Notification(n.title, { body: n.text, icon: asset('icon-192.png'), tag: n.key }) } catch { /* alguns celulares não permitem */ } seen.push(n.key) }
     localStorage.setItem('avisados', JSON.stringify(seen.slice(-300)))
   }, [notes.data, s.alertBrowser])
   const save = async (patch: Any) => { client.setQueryData(['/auth/me'], { ...me, settings: { ...s, ...patch } }); await act('PUT', '/settings', patch) }
@@ -108,6 +108,6 @@ function Top() {
         {items.map((n) => <Link className="item" key={n.key} to={n.link} onClick={() => setOpen('')}>{n.tone === 'critico' ? <I.CircleAlert size={19} className="out" /> : <I.Clock size={19} className="warn" />}<span className="grow"><span className="t" style={{ display: 'block' }}>{n.title}</span><span className="s">{n.text}</span></span><button className="ico sm" aria-label="Dispensar" onClick={(e) => { e.preventDefault(); act('POST', '/notifications/dismiss', { keys: [n.key] }) }}><I.X size={16} /></button></Link>)}
         {!items.length && <p className="muted" style={{ padding: '6px 16px 20px' }}>Nada vencendo nos próximos dias.</p>}</div>}</div>
     <div style={{ position: 'relative' }}><button className="ico" aria-label="Sua conta" aria-expanded={open === 'user'} onClick={() => setOpen(open === 'user' ? '' : 'user')}><I.CircleUser size={22} /></button>
-      {open === 'user' && <div className="pop menu"><div style={{ padding: '8px 11px 10px' }}><strong>{me.name}</strong><div className="faint small" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{me.email}</div></div><button onClick={() => { setOpen(''); nav('/configuracoes') }}><I.Settings size={17} />Configurações</button><button onClick={() => save({ theme: s.theme === 'claro' ? 'escuro' : 'claro' })}>{s.theme === 'claro' ? <I.Moon size={17} /> : <I.Sun size={17} />}Tema {s.theme === 'claro' ? 'escuro' : 'claro'}</button><button onClick={async () => { await api('POST', '/auth/logout'); setUser(null) }}><I.LogOut size={17} />Sair</button></div>}</div>
+      {open === 'user' && <div className="pop menu"><div style={{ padding: '8px 11px 10px' }}><strong>{me.name}</strong><div className="faint small" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{me.email}</div></div><button onClick={() => { setOpen(''); nav('/configuracoes') }}><I.Settings size={17} />Configurações</button><button onClick={() => save({ theme: s.theme === 'claro' ? 'escuro' : 'claro' })}>{s.theme === 'claro' ? <I.Moon size={17} /> : <I.Sun size={17} />}Tema {s.theme === 'claro' ? 'escuro' : 'claro'}</button><button onClick={async () => { await api('POST', '/auth/logout').catch(() => {}); setUser(null) }}><I.LogOut size={17} />Sair</button></div>}</div>
   </header>
 }

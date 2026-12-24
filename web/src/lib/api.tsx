@@ -6,21 +6,40 @@ import { formatMoney } from '../../../shared/money'
 export type Any = Record<string, any>
 export class ApiError extends Error { status: number; constructor(m: string, s: number) { super(m); this.status = s } }
 
-export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+const BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '')
+/** Arquivos da pasta public: o site pode estar em um subcaminho, como no GitHub Pages. */
+export const asset = (name: string) => import.meta.env.BASE_URL + name
+
+export const session = {
+  get token() { return localStorage.getItem('sessao') },
+  set token(t: string | null) { if (t) localStorage.setItem('sessao', t); else localStorage.removeItem('sessao') },
+}
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  const headers: Record<string, string> = {}, form = body instanceof FormData, token = session.token
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (body !== undefined && !form) headers['Content-Type'] = 'application/json'
   let r: Response
-  try {
-    r = await fetch('/api' + path, { method, credentials: 'same-origin', headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined, body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body) })
-  } catch { throw new ApiError('Sem conexão com o servidor. Verifique sua internet e tente de novo.', 0) }
+  try { r = await fetch(BASE + path, { method, credentials: 'omit', headers, body: form ? body : body === undefined ? undefined : JSON.stringify(body) }) } catch { throw new ApiError('Sem conexão com o servidor. Verifique sua internet e tente de novo.', 0) }
+  if (r.ok) return r
+  // Outra aba pode ter entrado de novo enquanto esta requisição estava no caminho.
+  if (r.status === 401 && token && session.token === token && !/^\/auth\/(login|register)$/.test(path)) { session.token = null; client.setQueryData(['/auth/me'], null) }
   const j = await r.json().catch(() => null)
-  if (!r.ok) {
-    if (r.status === 401 && !path.startsWith('/auth/')) client.setQueryData(['/auth/me'], null)
-    throw new ApiError(j?.error ?? 'Não foi possível concluir. Tente novamente.', r.status)
-  }
+  throw new ApiError(j?.error ?? 'Não foi possível concluir. Tente novamente.', r.status)
+}
+export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  const j = await (await send(method, path, body)).json().catch(() => { throw new ApiError('Resposta inválida do servidor. Tente novamente.', 0) })
+  if (j && typeof j === 'object' && typeof j.token === 'string') { const { token, ...rest } = j; session.token = token; return rest as T }
   return j as T
+}
+export const fetchBlob = async (path: string) => (await send('GET', path)).blob()
+export function saveFile(data: Blob, name: string) {
+  const a = document.createElement('a'), url = URL.createObjectURL(data)
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 export const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, retry: (n, e) => n < 1 && (e as ApiError).status === 0 } } })
 /** Troca o usuário atual e descarta tudo que era do anterior. */
 export function setUser(me: Any | null) {
+  if (!me) session.token = null
   client.setQueryData(['/auth/me'], me)
   client.removeQueries({ predicate: (q) => q.queryKey[0] !== '/auth/me' })
 }

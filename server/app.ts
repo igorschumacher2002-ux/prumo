@@ -1,18 +1,21 @@
-import { readFileSync } from 'node:fs'
-import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { compress } from 'hono/compress'
+import { cors } from 'hono/cors'
 import { secureHeaders } from 'hono/secure-headers'
 import { ZodError } from 'zod'
 import { authRoutes, requireAuth } from './auth.ts'
 import type { DB } from './db.ts'
-import { materialize } from './entries.ts'
-import { type Env, HttpError, today } from './lib.ts'
+import { type Ctx, type Env, HttpError } from './lib.ts'
 import { coreRoutes } from './routes/core.ts'
-import { fileRoutes } from './routes/files.ts'
+import { fileRoutes, MAX_BACKUP } from './routes/files.ts'
 
-export function createApp(db: DB, dist?: string) {
+interface Options {
+  /** Sites autorizados a chamar a API pelo navegador, além do próprio endereço. */
+  origins?: string[]
+  /** De onde vem o endereço de quem chama, para limitar tentativas de senha. */
+  ip?: (c: Ctx) => string
+}
+export function createApp(db: DB, { origins = [], ip = () => 'local' }: Options = {}) {
   const app = new Hono<Env>()
   app.onError((e, c) => {
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status as 400)
@@ -20,40 +23,19 @@ export function createApp(db: DB, dist?: string) {
     console.error(e)
     return c.json({ error: 'Algo deu errado no servidor. Tente novamente.' }, 500)
   })
-  app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'blob:'], fontSrc: ["'self'", 'data:'], objectSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"] }, xFrameOptions: 'DENY' }))
-  app.use(compress())
-
-  // Bloqueia requisições de escrita vindas de outros sites (CSRF), além do cookie SameSite.
-  app.use('/api/*', async (c, next) => {
-    if (!['GET', 'HEAD'].includes(c.req.method)) {
-      const origin = c.req.header('origin'), host = c.req.header('host')
-      if (c.req.header('sec-fetch-site') === 'cross-site' || (origin && host && (!URL.canParse(origin) || new URL(origin).host !== host))) throw new HttpError(403, 'Origem não permitida')
-    }
-    await next()
-    if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store')
-  })
+  app.use(secureHeaders({ crossOriginResourcePolicy: 'cross-origin', contentSecurityPolicy: { defaultSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'blob:'], fontSrc: ["'self'", 'data:'], objectSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"] }, xFrameOptions: 'DENY' }))
+  // A sessão vai no cabeçalho Authorization, nunca em cookie: outro site não consegue agir em nome da pessoa.
+  app.use('/api/*', cors({ origin: origins, allowMethods: ['GET', 'POST', 'PUT', 'DELETE'], allowHeaders: ['Authorization', 'Content-Type'], maxAge: 86400 }))
+  app.use('/api/*', async (c, next) => { await next(); if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store') })
   const tooBig = () => { throw new HttpError(413, 'Arquivo muito grande') }
-  const small = bodyLimit({ maxSize: 11 * 1048576, onError: tooBig }), big = bodyLimit({ maxSize: 201 * 1048576, onError: tooBig })
+  const small = bodyLimit({ maxSize: 11 * 1048576, onError: tooBig }), big = bodyLimit({ maxSize: MAX_BACKUP + 1048576, onError: tooBig })
   app.use('/api/*', (c, next) => (c.req.path === '/api/restore' ? big : small)(c, next))
 
-  app.get('/api/health', (c) => c.json({ ok: !!db.get('SELECT 1 ok'), app: 'prumo' }))
-  app.route('/api/auth', authRoutes(db))
+  app.get('/api/health', async (c) => c.json({ ok: !!await db.get('SELECT 1 ok'), app: 'prumo' }))
+  app.route('/api/auth', authRoutes(db, ip))
   app.use('/api/*', requireAuth(db))
-  const done = new Map<string, string>()
-  app.use('/api/*', async (c, next) => {
-    // Uma vez por dia e por usuário, estende as recorrências até o horizonte de 12 meses.
-    const uid = c.get('uid')
-    if (done.get(uid) !== today()) { materialize(db, uid); done.set(uid, today()) }
-    await next()
-  })
   app.route('/api', coreRoutes(db))
   app.route('/api', fileRoutes(db))
   app.all('/api/*', () => { throw new HttpError(404, 'Recurso não encontrado') })
-
-  if (dist) {
-    app.use('/assets/*', async (c, next) => { await next(); if (c.res.ok) c.header('Cache-Control', 'public, max-age=31536000, immutable') })
-    app.use('*', serveStatic({ root: dist }))
-    app.get('*', (c) => c.html(readFileSync(`${dist}/index.html`, 'utf8')))
-  }
   return app
 }

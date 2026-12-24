@@ -18,7 +18,7 @@ if not "%errorlevel%"=="0" goto nodeantigo
 rem Com as telas ja montadas (pasta dist), bastam as dependencias do servidor.
 set "OPCAO="
 if exist "dist\index.html" set "OPCAO=--omit=dev"
-if exist "dist\index.html" if exist "node_modules\.prumo-ok" goto iniciar
+if exist "dist\index.html" if exist "node_modules\.prumo-ok2" goto iniciar
 
 echo Preparando o Prumo. So acontece na primeira vez e pode levar alguns minutos...
 call npm.cmd ci --no-audit --no-fund --loglevel=error %OPCAO%
@@ -27,7 +27,7 @@ if not "%errorlevel%"=="0" (
   echo A instalacao falhou. Confira a internet e abra este arquivo de novo.
   goto erro
 )
-echo ok> "node_modules\.prumo-ok"
+echo ok> "node_modules\.prumo-ok2"
 if exist "dist\index.html" goto iniciar
 
 call npm.cmd run build

@@ -3,6 +3,9 @@ import { invoiceRef } from '../shared/invoice.ts'
 import type { DB, Row } from './db.ts'
 import { getSettings, today as now, type Settings } from './lib.ts'
 
+const ORDER = { accounts: 'created_at', cards: 'created_at', invoice_payments: 'date', transfers: 'created_at', adjustments: 'created_at', debts: 'created_at', budgets: 'month', categories: 'sort, name', invoices: 'closing_date', goals: 'created_at', goal_contributions: 'date DESC, created_at DESC' } as const
+type Data = Record<keyof typeof ORDER, Row[]> & { settings: Settings; txs: Row[]; dismissed: Row[] }
+
 export interface Move { account_id: string; date: string; amount: number; kind: string; label: string; id: string; created_at: string }
 const sum = <T>(a: T[], f: (x: T) => number) => a.reduce((s, x) => s + f(x), 0)
 
@@ -12,26 +15,41 @@ const sum = <T>(a: T[], f: (x: T) => number) => a.reduce((s, x) => s + f(x), 0)
  */
 export class Ledger {
   today: string; settings: Settings; month: string
-  accounts: Row[]; cards: Row[]; txs: Row[]; invoices: Row[]; payments: Row[]; transfers: Row[]; adjustments: Row[]; debts: Row[]; budgets: Row[]
+  accounts: Row[]; cards: Row[]; txs: Row[]; invoices: Row[]; payments: Row[]; transfers: Row[]; adjustments: Row[]; debts: Row[]; budgets: Row[]; goals: Row[]; contributions: Row[]
+  dismissed: Set<string>; closing: Map<string, string>
   cats: Map<string, Row>
   moves: Move[]
-  db: DB; uid: string
+  uid: string
 
-  constructor(db: DB, uid: string) {
-    this.db = db; this.uid = uid; this.today = now(); this.settings = getSettings(db, uid)
+  static load(db: DB, uid: string): Promise<Ledger> {
+    return db.snapshot(async () => {
+      const [settings, txs, dismissed, ...rest] = await Promise.all([
+        getSettings(db, uid),
+        db.all(`SELECT t.*, (SELECT count(*) FROM attachments a WHERE a.transaction_id=t.id) attachments, r.frequency recurrence, r.end_date recurrence_end, r.active recurrence_active
+          FROM transactions t LEFT JOIN recurrences r ON r.id=t.recurrence_id WHERE t.user_id=? ORDER BY t.date DESC, t.created_at DESC, t.installment_no DESC, t.id`, uid),
+        db.all('SELECT key FROM dismissals WHERE user_id=?', uid),
+        ...Object.entries(ORDER).map(([t, order]) => db.all(`SELECT * FROM ${t} WHERE user_id=? ORDER BY ${order}`, uid)),
+      ])
+      return new Ledger(uid, { settings, txs, dismissed, ...Object.fromEntries(Object.keys(ORDER).map((t, i) => [t, rest[i]])) } as Data)
+    })
+  }
+
+  constructor(uid: string, data: Data) {
+    this.uid = uid; this.today = now(); this.settings = data.settings
     this.month = periodOf(this.today, this.settings.monthStart)
-    const all = (t: string, order = 'created_at') => db.all(`SELECT * FROM ${t} WHERE user_id=? ORDER BY ${order}`, uid)
-    this.accounts = all('accounts'); this.cards = all('cards'); this.payments = all('invoice_payments', 'date'); this.transfers = all('transfers')
-    this.adjustments = all('adjustments'); this.debts = all('debts'); this.budgets = all('budgets', 'month')
-    this.cats = new Map(all('categories', 'sort, name').map((c) => [c.id, c]))
+    const all = (t: keyof typeof ORDER) => data[t]
+    this.goals = all('goals'); this.contributions = all('goal_contributions'); this.dismissed = new Set(data.dismissed.map((d) => d.key))
+    this.closing = new Map(all('invoices').map((v) => [`${v.card_id}|${v.ref}`, v.closing_date]))
+    this.accounts = all('accounts'); this.cards = all('cards'); this.payments = all('invoice_payments'); this.transfers = all('transfers')
+    this.adjustments = all('adjustments'); this.debts = all('debts'); this.budgets = all('budgets')
+    this.cats = new Map(all('categories').map((c) => [c.id, c]))
     const accName = new Map(this.accounts.map((a) => [a.id, a.name])), cardName = new Map(this.cards.map((c) => [c.id, c.name]))
 
-    const raw = db.all(`SELECT t.*, (SELECT count(*) FROM attachments a WHERE a.transaction_id=t.id) attachments, r.frequency recurrence, r.end_date recurrence_end, r.active recurrence_active
-      FROM transactions t LEFT JOIN recurrences r ON r.id=t.recurrence_id WHERE t.user_id=? ORDER BY t.date DESC, t.created_at DESC`, uid)
+    const raw = data.txs
     const byInvoice = new Map<string, Row[]>()
     for (const t of raw) if (t.invoice_id && t.status !== 'cancelado') (byInvoice.get(t.invoice_id) ?? byInvoice.set(t.invoice_id, []).get(t.invoice_id)!).push(t)
 
-    this.invoices = all('invoices', 'closing_date').map((v) => {
+    this.invoices = all('invoices').map((v) => {
       const items = byInvoice.get(v.id) ?? []
       const paid = sum(this.payments.filter((p) => p.invoice_id === v.id), (p) => p.amount_cents)
       const total = sum(items, (t) => t.amount_cents)
@@ -80,7 +98,7 @@ export class Ledger {
   within(from: string, to: string) { return this.txs.filter((t) => t.date >= from && t.date <= to && t.status !== 'cancelado') }
   currentRef(card: Row) {
     let ref = invoiceRef(this.today, card.closing_day)
-    while ((this.db.get('SELECT closing_date FROM invoices WHERE card_id=? AND ref=?', card.id, ref)?.closing_date ?? '9999') <= this.today) ref = ymAdd(ref, 1)
+    while ((this.closing.get(`${card.id}|${ref}`) ?? '9999') <= this.today) ref = ymAdd(ref, 1)
     return ref
   }
 
@@ -235,9 +253,8 @@ export class Ledger {
 
   // ---------- Metas ----------
   goalViews(): Row[] {
-    const contribs = this.db.all('SELECT * FROM goal_contributions WHERE user_id=? ORDER BY date DESC, created_at DESC', this.uid)
-    return this.db.all('SELECT * FROM goals WHERE user_id=? ORDER BY created_at', this.uid).map((g) => {
-      const list = contribs.filter((c) => c.goal_id === g.id), saved = g.initial_cents + sum(list, (c) => c.amount_cents), left = Math.max(0, g.target_cents - saved)
+    return this.goals.map((g) => {
+      const list = this.contributions.filter((c) => c.goal_id === g.id), saved = g.initial_cents + sum(list, (c) => c.amount_cents), left = Math.max(0, g.target_cents - saved)
       const months = g.deadline ? Math.max(1, ymDiff(this.today.slice(0, 7), g.deadline.slice(0, 7))) : null
       const needed = months && left ? Math.ceil(left / months) : 0
       const eta = left && g.monthly_cents ? addMonths(this.today, Math.ceil(left / g.monthly_cents)) : null

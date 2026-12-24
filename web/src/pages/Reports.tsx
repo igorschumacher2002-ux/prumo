@@ -4,6 +4,7 @@ import { FileSpreadsheet, FileText, Filter } from 'lucide-react'
 import { formatDate, monthName, periodOf, periodRange, ymAdd } from '../../../shared/dates'
 import { PAYMENT_METHODS } from '../../../shared/defaults'
 import { type Any, pct, useGet, useList, useMe, useMoney, useToast } from '../lib/api'
+import { exportXlsx } from '../lib/files'
 import { qs } from '../lib/util'
 import { IncomeExpense, Ranking, Trend } from '../components/charts'
 import { Empty, Loading, Seg, Stat, STATES } from '../components/ui'
@@ -24,7 +25,7 @@ export function Reports() {
   const delta = (a: number, b?: number) => (!many && b ? `${a >= b ? 'aumento' : 'queda'} de ${pct(Math.abs(a - b) / b)} sobre o mês anterior` : undefined)
   const desc = [v.type && ({ income: 'receitas', expense: 'despesas', investment: 'investimentos' } as Any)[v.type], v.category && cats.find((c) => c.id === v.category)?.name, v.account && accounts.find((c) => c.id === v.account)?.name, v.card && cards.find((c) => c.id === v.card)?.name, v.method && PAYMENT_METHODS[v.method as 'pix'], v.status && (STATES[v.status]?.[0] ?? 'realizados e previstos')].filter(Boolean).join(', ')
   return <>
-    <div className="head"><h1>Relatórios</h1><div className="row wrap"><button className="btn" onClick={async () => { try { (await import('../lib/pdf')).reportPdf(r, me, desc) } catch { toast('Não foi possível gerar o PDF', true) } }}><FileText size={18} />Exportar PDF</button><a className="btn" href={`/api/export.xlsx?${query}`} download><FileSpreadsheet size={18} />Exportar Excel</a></div></div>
+    <div className="head"><h1>Relatórios</h1><div className="row wrap"><button className="btn" onClick={async () => { try { (await import('../lib/pdf')).reportPdf(r, me, desc) } catch { toast('Não foi possível gerar o PDF', true) } }}><FileText size={18} />Exportar PDF</button><button className="btn" onClick={() => exportXlsx(query, settings.currency).catch((e) => toast(e.message, true))}><FileSpreadsheet size={18} />Exportar Excel</button></div></div>
     <div className="row wrap between"><Seg label="Período" value={preset} onChange={(k) => P[k] ? set(P[k]) : setPanel(true)} options={[['mes', 'Este mês'], ['ant', 'Mês anterior'], ['s6', '6 meses'], ['s12', '12 meses'], ['ano', 'Ano'], ['livre', 'Período livre']]} /><button className="btn sm" aria-expanded={panel} onClick={() => setPanel(!panel)}><Filter size={16} />Filtros</button></div>
     {panel && <div className="card"><div className="auto" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(210px, 100%), 1fr))', gap: 14 }}><FilterFields v={v} set={set} /></div><button className="btn sm" style={{ marginTop: 14 }} onClick={() => setSp({})}>Limpar filtros</button></div>}
     <p className="muted small">{formatDate(r.from)} a {formatDate(r.to)}. {v.status ? `Filtro: ${desc}.` : `Considera o que já foi recebido, pago ou comprado no cartão.${desc ? ` Filtro: ${desc}.` : ''}`}</p>

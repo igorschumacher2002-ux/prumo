@@ -4,7 +4,7 @@ import { addMonths, occurrence, periodOf, periodRange } from '../shared/dates.ts
 import { invoiceDates, invoiceRef } from '../shared/invoice.ts'
 import { formatMoney, parseMoney, splitCents } from '../shared/money.ts'
 import { quickParse } from '../shared/quickparse.ts'
-import { parseCsv } from '../server/routes/files.ts'
+import { parseCsv } from '../shared/xlsx.ts'
 
 test('dinheiro: leitura e formato brasileiro', () => {
   const cases: [any, number | null][] = [['1.234,56', 123456], ['R$ 35', 3500], ['35,5', 3550], ['1.234', 123400], ['12.50', 1250], ['1,234.56', 123456], ['-10,00', -1000], ['(10,00)', -1000], [0.29, 29], [1.005, 101], ['abc', null], ['', null]]
