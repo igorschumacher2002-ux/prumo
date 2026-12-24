@@ -36,7 +36,7 @@ export function createApp(db: DB, dist?: string) {
   const small = bodyLimit({ maxSize: 11 * 1048576, onError: tooBig }), big = bodyLimit({ maxSize: 201 * 1048576, onError: tooBig })
   app.use('/api/*', (c, next) => (c.req.path === '/api/restore' ? big : small)(c, next))
 
-  app.get('/api/health', (c) => c.json({ ok: !!db.get('SELECT 1 ok') }))
+  app.get('/api/health', (c) => c.json({ ok: !!db.get('SELECT 1 ok'), app: 'prumo' }))
   app.route('/api/auth', authRoutes(db))
   app.use('/api/*', requireAuth(db))
   const done = new Map<string, string>()

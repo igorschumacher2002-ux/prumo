@@ -6,13 +6,17 @@ Receitas, despesas, contas, cartões, dívidas, orçamento, metas, relatórios e
 
 Precisa do [Node.js](https://nodejs.org) 22.18 ou mais novo.
 
+**Windows:** extraia a pasta e dê dois cliques em `iniciar.bat`. Ele prepara tudo na primeira vez, abre o navegador e precisa ficar com a janela aberta enquanto você usa o app.
+
+Pelo terminal, dentro da pasta do projeto:
+
 ```bash
 npm install
 npm run build
 npm start
 ```
 
-Abra http://localhost:3000 e crie sua conta. Os dados ficam em `data/prumo.db`.
+Deixe o terminal aberto: se ele fechar, o navegador mostra "conexão recusada". Abra http://localhost:3000 e crie sua conta. Os dados ficam em `data/prumo.db`.
 
 Com Docker: `docker compose up -d --build`.
 
@@ -25,6 +29,7 @@ O app precisa estar em um servidor com HTTPS e **disco persistente** (o banco é
 | Variável | Para quê | Padrão |
 |---|---|---|
 | `PORT` | Porta | `3000` |
+| `HOST` | Endereço em que o servidor escuta | todos |
 | `DATABASE_PATH` | Arquivo do banco | `data/prumo.db` |
 | `APP_TZ` | Fuso que define "hoje" | `America/Sao_Paulo` |
 | `ALLOW_SIGNUP` | `0` bloqueia novos cadastros | aberto |
