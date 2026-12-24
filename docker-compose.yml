@@ -1,0 +1,11 @@
+services:
+  prumo:
+    build: .
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    volumes: ["prumo-dados:/data"]
+    # environment:
+    #   ALLOW_SIGNUP: "0"   # depois de criar sua conta, impede novos cadastros
+    #   TRUST_PROXY: "1"    # se houver um proxy (Caddy, Nginx) na frente
+volumes:
+  prumo-dados:
