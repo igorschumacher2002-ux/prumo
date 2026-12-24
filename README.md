@@ -8,6 +8,8 @@ Precisa do [Node.js](https://nodejs.org) 22.18 ou mais novo.
 
 **Windows:** extraia a pasta e dê dois cliques em `iniciar.bat`. Ele prepara tudo na primeira vez, abre o navegador e precisa ficar com a janela aberta enquanto você usa o app.
 
+Se o **Controle de Aplicativo Inteligente** bloquear o `iniciar.bat`, não precisa desligar a proteção. Na pasta extraída, clique na barra de endereço do Explorador, digite `cmd`, tecle Enter e rode `npm ci --omit=dev` (só na primeira vez) e `npm start`.
+
 Pelo terminal, dentro da pasta do projeto:
 
 ```bash
