@@ -14,21 +14,23 @@ export const session = {
   get token() { return localStorage.getItem('sessao') },
   set token(t: string | null) { if (t) localStorage.setItem('sessao', t); else localStorage.removeItem('sessao') },
 }
-async function send(method: string, path: string, body?: unknown): Promise<Response> {
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const headers: Record<string, string> = {}, form = body instanceof FormData, token = session.token
   if (import.meta.env.VITE_API_REGION) headers['x-region'] = import.meta.env.VITE_API_REGION // roda ao lado do banco, não perto de quem chama
   if (token) headers.Authorization = `Bearer ${token}`
   if (body !== undefined && !form) headers['Content-Type'] = 'application/json'
   let r: Response
-  try { r = await fetch(BASE + path, { method, credentials: 'omit', headers, body: form ? body : body === undefined ? undefined : JSON.stringify(body) }) } catch { throw new ApiError('Sem conexão com o servidor. Verifique sua internet e tente de novo.', 0) }
+  // Um servidor adormecido acorda com outro pedido. Repetir a gravação poderia duplicá-la; um toque à parte, não.
+  const nudge = setInterval(() => { fetch(BASE + '/health', { credentials: 'omit', headers: headers['x-region'] ? { 'x-region': headers['x-region'] } : {} }).catch(() => {}) }, 3000)
+  try { r = await fetch(BASE + path, { method, signal, credentials: 'omit', headers, body: form ? body : body === undefined ? undefined : JSON.stringify(body) }) } catch { throw new ApiError('Sem conexão com o servidor. Verifique sua internet e tente de novo.', 0) } finally { clearInterval(nudge) }
   if (r.ok) return r
   // Outra aba pode ter entrado de novo enquanto esta requisição estava no caminho.
   if (r.status === 401 && token && session.token === token && !/^\/auth\/(login|register)$/.test(path)) { session.token = null; client.setQueryData(['/auth/me'], null) }
   const j = await r.json().catch(() => null)
   throw new ApiError(j?.error ?? 'Não foi possível concluir. Tente novamente.', r.status)
 }
-export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  const j = await (await send(method, path, body)).json().catch(() => { throw new ApiError('Resposta inválida do servidor. Tente novamente.', 0) })
+export async function api<T = any>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const j = await (await send(method, path, body, signal)).json().catch(() => { throw new ApiError('Resposta inválida do servidor. Tente novamente.', 0) })
   if (j && typeof j === 'object' && typeof j.token === 'string') { const { token, ...rest } = j; session.token = token; return rest as T }
   return j as T
 }
@@ -44,7 +46,7 @@ export function setUser(me: Any | null) {
   client.setQueryData(['/auth/me'], me)
   client.removeQueries({ predicate: (q) => q.queryKey[0] !== '/auth/me' })
 }
-export const useGet = <T = Any,>(path: string | null) => useQuery<T>({ queryKey: [path], queryFn: () => api<T>('GET', path!), enabled: !!path, placeholderData: path ? (p) => p : undefined })
+export const useGet = <T = Any,>(path: string | null) => useQuery<T>({ queryKey: [path], queryFn: () => api<T>('GET', path!, undefined, AbortSignal.timeout(12_000)), enabled: !!path, placeholderData: path ? (p) => p : undefined })
 export const useList = (path: string) => useGet<Any[]>(path).data ?? []
 
 /** Envia, avisa o usuário e recalcula tudo na tela: um lançamento afeta saldos, faturas, metas e gráficos. */
